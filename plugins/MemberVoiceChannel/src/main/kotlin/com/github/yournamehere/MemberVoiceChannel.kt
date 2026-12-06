@@ -6,8 +6,10 @@ import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
 import com.aliucord.Utils
@@ -23,13 +25,17 @@ import com.aliucord.widgets.BottomSheet
 import com.aliucord.wrappers.ChannelWrapper
 import com.discord.api.voice.state.VoiceState
 import com.discord.databinding.WidgetChannelMembersListItemUserBinding
+import com.discord.models.member.GuildMember
 import com.discord.stores.StoreStream
 import com.discord.utilities.color.ColorCompat
 import com.discord.views.CheckedSetting
 import com.discord.widgets.channels.memberlist.adapter.ChannelMembersListAdapter
 import com.discord.widgets.channels.memberlist.adapter.ChannelMembersListViewHolderMember
+import com.discord.widgets.user.usersheet.WidgetUserSheet
+import com.discord.widgets.user.usersheet.WidgetUserSheetViewModel
 import com.lytefast.flexinput.R
 import rx.Subscription
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 private val ChannelMembersListViewHolderMember.binding
@@ -42,6 +48,11 @@ class MemberVoiceChannel : Plugin() {
 
     private val labelId = View.generateViewId()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    // The voice channel card currently shown inside a user profile sheet
+    private val profileCardId = View.generateViewId()
+    private var profileCard = WeakReference<LinearLayout>(null)
+    private var profileUserId = 0L
 
     // Weak keys: recycled rows can be garbage collected
     private val rows = WeakHashMap<TextView, Row>()
@@ -71,10 +82,20 @@ class MemberVoiceChannel : Plugin() {
             val member = param.args[0] as ChannelMembersListAdapter.Item.Member
             bindRow(binding, member.guildId ?: 0L, member.userId)
         }
+
+        patcher.after<WidgetUserSheet>(
+            "configureUI",
+            WidgetUserSheetViewModel.ViewState::class.java,
+        ) { param ->
+            val viewState = param.args[0] as? WidgetUserSheetViewModel.ViewState.Loaded ?: return@after
+            bindProfile(WidgetUserSheet.`access$getBinding$p`(this).root, viewState.user.id)
+        }
     }
 
     override fun stop(context: Context) {
         patcher.unpatchAll()
+        profileCard.get()?.visibility = View.GONE
+        profileCard.clear()
         subscriptions.values.forEach { it.unsubscribe() }
         subscriptions.clear()
         voiceChannels.clear()
@@ -142,6 +163,79 @@ class MemberVoiceChannel : Plugin() {
         layoutParams = params
     }
 
+    private fun bindProfile(root: View, userId: Long) {
+        val content = root.findViewById<LinearLayout>(Utils.getResId("user_sheet_content", "id")) ?: return
+        var card = content.findViewById<LinearLayout>(profileCardId)
+        if (card == null) {
+            val context = content.context
+            card = LinearLayout(context).apply {
+                id = profileCardId
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.START
+                visibility = View.GONE
+                setBackgroundColor(0x1A808080)
+                setPadding(16.dp, 12.dp, 16.dp, 12.dp)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(12.dp, 8.dp, 12.dp, 8.dp) }
+
+                TextView(context, null, 0, R.i.UiKit_TextView_Semibold).addTo(this) { tag = TAG_TITLE }
+                TextView(context).addTo(this) {
+                    tag = TAG_MEMBERS
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(ColorCompat.getThemedColor(context, R.b.colorTextMuted))
+                }
+            }
+
+            // Place it just above the "About me" card when possible, otherwise at the end
+            val about = content.findViewById<View>(Utils.getResId("about_me_card", "id"))
+            val index = if (about != null && about.parent === content) content.indexOfChild(about) else -1
+            if (index >= 0) content.addView(card, index) else content.addView(card)
+        }
+
+        profileCard = WeakReference(card)
+        profileUserId = userId
+
+        val guildId = StoreStream.getGuildSelected().selectedGuildId
+        if (guildId > 0L) observeGuild(guildId)
+        renderProfile()
+    }
+
+    private fun renderProfile() {
+        val card = profileCard.get() ?: return
+        if (!settings.getBool(KEY_PROFILE, true)) {
+            card.visibility = View.GONE
+            return
+        }
+
+        // Prefer the server that is currently open, then any other observed server
+        val selected = StoreStream.getGuildSelected().selectedGuildId
+        val guildId = if (voiceChannels[selected]?.containsKey(profileUserId) == true) selected
+        else voiceChannels.entries.firstOrNull { it.value.containsKey(profileUserId) }?.key
+
+        val channelId = guildId?.let { voiceChannels[it]?.get(profileUserId) }
+        if (guildId == null || channelId == null) {
+            card.visibility = View.GONE
+            return
+        }
+
+        val channel = StoreStream.getChannels().getChannel(channelId)
+        val name = if (channel == null) "روم غير معروف" else ChannelWrapper(channel).name
+
+        val everyone = voiceChannels[guildId].orEmpty().filterValues { it == channelId }.keys
+        val names = everyone.take(MAX_NAMES).map { id ->
+            val user = StoreStream.getUsers().users[id]
+            if (user == null) "؟" else GuildMember.getNickOrUsername(StoreStream.getGuilds().getMember(guildId, id), user)
+        }
+        val extra = everyone.size - names.size
+
+        card.findViewWithTag<TextView>(TAG_TITLE)?.text = "🔊 $name"
+        card.findViewWithTag<TextView>(TAG_MEMBERS)?.text =
+            names.joinToString("، ") + if (extra > 0) " +$extra" else ""
+        card.visibility = View.VISIBLE
+    }
+
     private fun observeGuild(guildId: Long) {
         if (subscriptions.containsKey(guildId)) return
 
@@ -165,6 +259,7 @@ class MemberVoiceChannel : Plugin() {
                 for ((label, row) in rows.entries.toList()) {
                     if (row.guildId == guildId) render(label, row)
                 }
+                renderProfile()
             } catch (e: Throwable) {
                 logger.error("Failed to read voice states", e)
             }
@@ -209,6 +304,7 @@ class MemberVoiceChannel : Plugin() {
 
             addSwitch("إظهار أيقونة الصوت 🔊", KEY_ICON, true)
             addSwitch("تكبير خط اسم الروم", KEY_LARGE, false)
+            addSwitch("إظهار الروم في بروفايل العضو", KEY_PROFILE, true)
         }
 
         private fun addSwitch(title: String, key: String, default: Boolean) {
@@ -222,6 +318,10 @@ class MemberVoiceChannel : Plugin() {
     private companion object {
         const val KEY_ICON = "showIcon"
         const val KEY_LARGE = "largeText"
+        const val KEY_PROFILE = "showInProfile"
+        const val TAG_TITLE = "mvc_title"
+        const val TAG_MEMBERS = "mvc_members"
+        const val MAX_NAMES = 8
         const val UNSET = -1
         const val CHAIN_PACKED = 2
     }

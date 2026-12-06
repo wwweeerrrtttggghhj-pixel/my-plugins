@@ -2,6 +2,8 @@ package com.github.yournamehere
 
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.View
@@ -15,7 +17,6 @@ import com.aliucord.entities.Plugin
 import com.aliucord.patcher.*
 import com.aliucord.utils.DimenUtils.dp
 import com.aliucord.utils.RxUtils.subscribe
-import com.aliucord.utils.RxUtils.ui
 import com.aliucord.utils.ViewUtils.addTo
 import com.aliucord.utils.accessField
 import com.aliucord.widgets.BottomSheet
@@ -40,6 +41,7 @@ class MemberVoiceChannel : Plugin() {
     private class Row(var guildId: Long, var userId: Long, val originalHeight: Int, val originalMinHeight: Int)
 
     private val labelId = View.generateViewId()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     // Weak keys: recycled rows can be garbage collected
     private val rows = WeakHashMap<TextView, Row>()
@@ -143,10 +145,18 @@ class MemberVoiceChannel : Plugin() {
     private fun observeGuild(guildId: Long) {
         if (subscriptions.containsKey(guildId)) return
 
-        subscriptions[guildId] = StoreStream.getVoiceStates().observe(guildId).ui().subscribe {
+        subscriptions[guildId] = StoreStream.getVoiceStates().observe(guildId).subscribe {
+            // Store emissions may arrive off the main thread, but views must be updated on it
+            val states = this
+            mainHandler.post { applyVoiceStates(guildId, states) }
+        }
+    }
+
+    private fun applyVoiceStates(guildId: Long, states: Map<Long, VoiceState>) {
+        run {
             try {
                 val result = HashMap<Long, Long>()
-                for (state in values) {
+                for (state in states.values) {
                     val channelId = channelIdField.get(state) as Long? ?: continue
                     result[userIdField.getLong(state)] = channelId
                 }

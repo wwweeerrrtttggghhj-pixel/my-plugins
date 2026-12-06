@@ -24,11 +24,12 @@ jobs:
       - name: Build
         run: |
           chmod +x ./gradlew
-          ./gradlew :plugins:MemberVoiceChannel:make
+          ./gradlew make
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ZIP=$(find plugins/MemberVoiceChannel/build/outputs -name 'MemberVoiceChannel.zip' | head -n 1)
+          ZIPS=$(find plugins -path '*/build/outputs/*.zip')
+          echo "$ZIPS"
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest "$ZIP" --title "MemberVoiceChannel" --notes "Latest build" --target "$GITHUB_SHA"
+          gh release create latest $ZIPS --title "Plugins" --notes "Latest build" --target "$GITHUB_SHA"

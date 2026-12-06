@@ -252,15 +252,35 @@ class MemberVoiceChannel : Plugin() {
             text = "انضمام إلى الروم"
             setOnClickListener {
                 if (channel == null) return@setOnClickListener
-                try {
-                    ChannelSelector.getInstance().selectChannel(channel, null, null)
-                    profileSheet.get()?.dismiss()
-                } catch (e: Throwable) {
-                    logger.error("Failed to open voice channel", e)
-                }
+                joinVoice(channelId, channel)
             }
         }
         card.visibility = View.VISIBLE
+    }
+
+    // The join method name is looked up at runtime, because it could not be verified against the
+    // Discord version in use. On failure the real method names are logged and shown for debugging.
+    private fun joinVoice(channelId: Long, channel: com.discord.api.channel.Channel) {
+        try {
+            val store = StoreStream::class.java.getMethod("getVoiceChannelSelected").invoke(null)
+            val method = store!!.javaClass.methods.firstOrNull {
+                it.name == "selectVoiceChannel" && it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == java.lang.Long.TYPE
+            }
+            if (method == null) {
+                val names = store.javaClass.methods.map { it.name }.distinct().sorted().joinToString()
+                logger.error("selectVoiceChannel not found. Methods: $names", null)
+                logger.errorToast("لم أجد دالة الانضمام. الدوال: ${names.take(300)}")
+                ChannelSelector.getInstance().selectChannel(channel, null, null)
+            } else {
+                method.invoke(store, channelId)
+                logger.infoToast("جاري الانضمام إلى الروم...")
+            }
+            profileSheet.get()?.dismiss()
+        } catch (e: Throwable) {
+            logger.error("Failed to join voice channel", e)
+            logger.errorToast("فشل الانضمام: ${e.cause?.message ?: e.message}")
+        }
     }
 
     private fun observeGuild(guildId: Long) {

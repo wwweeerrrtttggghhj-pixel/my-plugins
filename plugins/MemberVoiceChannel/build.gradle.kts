@@ -1,9 +1,11 @@
-version = "1.2.1"
+version = "1.3.0"
 description = "Shows each member's voice channel under their name in the member list"
 
 aliucord {
     changelog.set(
         """
+        # 1.3.0
+        * Join button tries to join the voice channel
         # 1.2.1
         * Join button always enabled
         # 1.2.0

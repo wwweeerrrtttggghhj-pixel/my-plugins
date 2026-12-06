@@ -9,6 +9,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -25,9 +26,12 @@ import com.aliucord.widgets.BottomSheet
 import com.aliucord.wrappers.ChannelWrapper
 import com.discord.api.voice.state.VoiceState
 import com.discord.databinding.WidgetChannelMembersListItemUserBinding
+import com.discord.api.permission.Permission
 import com.discord.models.member.GuildMember
 import com.discord.stores.StoreStream
+import com.discord.utilities.channel.ChannelSelector
 import com.discord.utilities.color.ColorCompat
+import com.discord.utilities.permissions.PermissionUtils
 import com.discord.views.CheckedSetting
 import com.discord.widgets.channels.memberlist.adapter.ChannelMembersListAdapter
 import com.discord.widgets.channels.memberlist.adapter.ChannelMembersListViewHolderMember
@@ -53,6 +57,7 @@ class MemberVoiceChannel : Plugin() {
     private val profileCardId = View.generateViewId()
     private var profileCard = WeakReference<LinearLayout>(null)
     private var profileUserId = 0L
+    private var profileSheet = WeakReference<WidgetUserSheet>(null)
 
     // Weak keys: recycled rows can be garbage collected
     private val rows = WeakHashMap<TextView, Row>()
@@ -88,6 +93,7 @@ class MemberVoiceChannel : Plugin() {
             WidgetUserSheetViewModel.ViewState::class.java,
         ) { param ->
             val viewState = param.args[0] as? WidgetUserSheetViewModel.ViewState.Loaded ?: return@after
+            profileSheet = WeakReference(this)
             bindProfile(WidgetUserSheet.`access$getBinding$p`(this).root, viewState.user.id)
         }
     }
@@ -96,6 +102,7 @@ class MemberVoiceChannel : Plugin() {
         patcher.unpatchAll()
         profileCard.get()?.visibility = View.GONE
         profileCard.clear()
+        profileSheet.clear()
         subscriptions.values.forEach { it.unsubscribe() }
         subscriptions.clear()
         voiceChannels.clear()
@@ -186,6 +193,14 @@ class MemberVoiceChannel : Plugin() {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     setTextColor(ColorCompat.getThemedColor(context, R.b.colorTextMuted))
                 }
+                Button(context).addTo(this) {
+                    tag = TAG_JOIN
+                    isAllCaps = false
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = 8.dp }
+                }
             }
 
             // Place it just above the "About me" card when possible, otherwise at the end
@@ -233,6 +248,22 @@ class MemberVoiceChannel : Plugin() {
         card.findViewWithTag<TextView>(TAG_TITLE)?.text = "🔊 $name"
         card.findViewWithTag<TextView>(TAG_MEMBERS)?.text =
             names.joinToString("، ") + if (extra > 0) " +$extra" else ""
+        card.findViewWithTag<Button>(TAG_JOIN)?.apply {
+            // Hidden channels (revealed by ShowHiddenChannels) cannot be joined without permission
+            val canView = channel != null &&
+                PermissionUtils.can(Permission.VIEW_CHANNEL, StoreStream.getPermissions().permissionsByChannel[channelId])
+            isEnabled = canView
+            text = if (canView) "انضمام إلى الروم" else "🔒 روم مخفي، لا يمكن الانضمام"
+            setOnClickListener {
+                if (channel == null) return@setOnClickListener
+                try {
+                    ChannelSelector.getInstance().selectChannel(channel, null, null)
+                    profileSheet.get()?.dismiss()
+                } catch (e: Throwable) {
+                    logger.error("Failed to open voice channel", e)
+                }
+            }
+        }
         card.visibility = View.VISIBLE
     }
 
@@ -321,6 +352,7 @@ class MemberVoiceChannel : Plugin() {
         const val KEY_PROFILE = "showInProfile"
         const val TAG_TITLE = "mvc_title"
         const val TAG_MEMBERS = "mvc_members"
+        const val TAG_JOIN = "mvc_join"
         const val MAX_NAMES = 8
         const val UNSET = -1
         const val CHAIN_PACKED = 2

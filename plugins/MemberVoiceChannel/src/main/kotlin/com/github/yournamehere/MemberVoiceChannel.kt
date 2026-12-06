@@ -26,12 +26,10 @@ import com.aliucord.widgets.BottomSheet
 import com.aliucord.wrappers.ChannelWrapper
 import com.discord.api.voice.state.VoiceState
 import com.discord.databinding.WidgetChannelMembersListItemUserBinding
-import com.discord.api.permission.Permission
 import com.discord.models.member.GuildMember
 import com.discord.stores.StoreStream
 import com.discord.utilities.channel.ChannelSelector
 import com.discord.utilities.color.ColorCompat
-import com.discord.utilities.permissions.PermissionUtils
 import com.discord.views.CheckedSetting
 import com.discord.widgets.channels.memberlist.adapter.ChannelMembersListAdapter
 import com.discord.widgets.channels.memberlist.adapter.ChannelMembersListViewHolderMember
@@ -249,11 +247,9 @@ class MemberVoiceChannel : Plugin() {
         card.findViewWithTag<TextView>(TAG_MEMBERS)?.text =
             names.joinToString("، ") + if (extra > 0) " +$extra" else ""
         card.findViewWithTag<Button>(TAG_JOIN)?.apply {
-            // Hidden channels (revealed by ShowHiddenChannels) cannot be joined without permission
-            val canView = channel != null &&
-                PermissionUtils.can(Permission.VIEW_CHANNEL, StoreStream.getPermissions().permissionsByChannel[channelId])
-            isEnabled = canView
-            text = if (canView) "انضمام إلى الروم" else "🔒 روم مخفي، لا يمكن الانضمام"
+            // Always enabled: hidden channels revealed by other plugins can still be opened
+            isEnabled = channel != null
+            text = "انضمام إلى الروم"
             setOnClickListener {
                 if (channel == null) return@setOnClickListener
                 try {

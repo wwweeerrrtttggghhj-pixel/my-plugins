@@ -140,7 +140,18 @@ class RoleMentionMembers : Plugin() {
                         setPadding(16.dp, 12.dp, 16.dp, 12.dp)
                         setOnClickListener {
                             try {
-                                WidgetUserSheet.Companion.show(id, parentFragmentManager)
+                                WidgetUserSheet.Companion.`show$default`(
+                                    WidgetUserSheet.Companion,
+                                    id,
+                                    0L,
+                                    parentFragmentManager,
+                                    guildId,
+                                    null,
+                                    null,
+                                    null,
+                                    112,
+                                    null,
+                                )
                             } catch (e: Throwable) {
                                 // Profile could not be opened
                             }

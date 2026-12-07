@@ -30,6 +30,8 @@ import java.util.WeakHashMap
 class HiddenChannelFilter : Plugin() {
     private class Row(var channelId: Long, var guildId: Long)
 
+    private class Entry(val id: Long, val parts: List<String>)
+
     // Rows of the channel list that are currently bound. Weak keys, so recycled views can be collected
     private val rows = WeakHashMap<View, Row>()
     private val originalHeights = WeakHashMap<View, Int>()
@@ -179,17 +181,18 @@ class HiddenChannelFilter : Plugin() {
 
             // Group by server, so channels with the same name in different servers are not confused
             val grouped = plugin.known.entries
-                .map { (id, v) -> Triple(id, v.split("|", limit = 3), v) }
-                .filter { it.second.size == 3 }
-                .groupBy { it.second[1] }
+                .map { Entry(it.key, it.value.split("|", limit = 3)) }
+                .filter { it.parts.size == 3 }
+                .groupBy { it.parts[1] }
             for ((guild, channels) in grouped.entries.sortedBy { it.key }) {
                 TextView(context).apply {
                     text = guild
                     setPadding(16.dp, 16.dp, 16.dp, 4.dp)
                     addView(this)
                 }
-                for ((id, parts, _) in channels.sortedBy { it.second[2] }) {
-                    addSwitch(parts[2], id in plugin.kept) { on ->
+                for (entry in channels.sortedBy { it.parts[2] }) {
+                    val id = entry.id
+                    addSwitch(entry.parts[2], id in plugin.kept) { on ->
                         if (on) plugin.kept.add(id) else plugin.kept.remove(id)
                         plugin.saveKept()
                         plugin.refreshAll()

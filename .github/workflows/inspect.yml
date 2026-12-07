@@ -1,0 +1,27 @@
+name: "Inspect"
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - add-membervoice
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew make
+      - name: Inspect
+        run: |
+          J=$(find ~/.gradle / -name "discord*.jar" -not -path "/proc/*" 2>/dev/null | head -1)
+          echo "JAR $J"
+          for c in com.discord.stores.StoreGatewayConnection com.discord.stores.StoreVoiceChannelSelected; do
+            echo "=== $c"; javap -p -cp "$J" $c | grep -iE "voice|deaf|mute|class" ; done

@@ -21,7 +21,11 @@ jobs:
           ./gradlew make
       - name: Inspect
         run: |
-          J=$(find ~/.gradle / -name "discord*.jar" -not -path "/proc/*" 2>/dev/null | head -1)
-          echo "JAR $J"
-          for c in com.discord.stores.StoreGatewayConnection com.discord.stores.StoreVoiceChannelSelected; do
-            echo "=== $c"; javap -p -cp "$J" $c | grep -iE "voice|deaf|mute|class" ; done
+          J=$(find ~/.gradle -name "discord*.jar" | head -1)
+          javap -p -cp "$J" com.discord.stores.StoreGatewayConnection | cut -c1-200
+          echo ===VSU
+          javap -p -cp "$J" com.discord.gateway.GatewaySocket | grep -iE "voice|deaf"
+          echo ===SEL
+          javap -p -cp "$J" com.discord.stores.StoreVoiceChannelSelected | cut -c1-200
+          echo ===MEDIA
+          javap -p -cp "$J" com.discord.stores.StoreMediaSettings | grep -iE "deaf|mute"

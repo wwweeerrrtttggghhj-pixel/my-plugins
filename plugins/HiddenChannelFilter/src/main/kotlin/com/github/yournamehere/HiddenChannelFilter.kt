@@ -28,7 +28,7 @@ import java.util.WeakHashMap
 @AliucordPlugin(requiresRestart = false)
 @Suppress("unused")
 class HiddenChannelFilter : Plugin() {
-    private class Row(var channelId: Long, var hidden: Boolean)
+    private class Row(var channelId: Long, var guildId: Long)
 
     // Rows of the channel list that are currently bound. Weak keys, so recycled views can be collected
     private val rows = WeakHashMap<View, Row>()
@@ -37,7 +37,7 @@ class HiddenChannelFilter : Plugin() {
 
     private val kept = HashSet<Long>()
 
-    // channelId -> "server name|channel name", saved so the settings list survives restarts
+    // channelId -> "guildId|server name|channel label", saved so the settings list survives restarts
     private val known = LinkedHashMap<Long, String>()
     private var showAll = false
 
@@ -58,10 +58,10 @@ class HiddenChannelFilter : Plugin() {
         val hook = { holder: Any, channel: Channel, isVoice: Boolean ->
             val itemView = (holder as androidx.recyclerview.widget.RecyclerView.ViewHolder).itemView
             val wrapper = ChannelWrapper(channel)
-            val row = rows.getOrPut(itemView) { Row(wrapper.id, false) }
+            val row = rows.getOrPut(itemView) { Row(wrapper.id, wrapper.guildId) }
             row.channelId = wrapper.id
-            row.hidden = isHidden(channel)
-            if (row.hidden) remember(channel, isVoice)
+            row.guildId = wrapper.guildId
+            remember(channel, isVoice)
             apply(itemView, row)
         }
 
@@ -115,7 +115,8 @@ class HiddenChannelFilter : Plugin() {
         val wrapper = ChannelWrapper(channel)
         val guild = StoreStream.getGuilds().getGuild(wrapper.guildId)?.name ?: "؟"
         val name = (wrapper.name ?: "").replace(SHC_SUFFIX, "")
-        val value = "$guild|${if (isVoice) "🔊" else "#"} $name"
+        val lock = if (isHidden(channel)) "🔒" else ""
+        val value = "${wrapper.guildId}|$guild|${if (isVoice) "🔊" else "#"}$lock $name"
         if (known[wrapper.id] == value) return
         known[wrapper.id] = value
         val json = JSONObject()
@@ -123,8 +124,11 @@ class HiddenChannelFilter : Plugin() {
         settings.setString(KEY_KNOWN, json.toString())
     }
 
+    // A server is only filtered once at least one of its channels is chosen, so a server is never emptied
+    private fun guildHasKept(guildId: Long) = kept.any { known[it]?.substringBefore("|")?.toLongOrNull() == guildId }
+
     private fun apply(view: View, row: Row) {
-        val hide = row.hidden && !showAll && row.channelId !in kept
+        val hide = !showAll && row.channelId !in kept && guildHasKept(row.guildId)
         val params = view.layoutParams ?: return
 
         if (hide) {
@@ -160,25 +164,36 @@ class HiddenChannelFilter : Plugin() {
             }
 
             TextView(context).apply {
-                text = "القنوات المخفية اللي تبقى ظاهرة (فعّل المهم فقط):"
+                text = "فعّل القنوات المهمة فقط (الظاهرة والمخفية). باقي قنوات السيرفر تختفي:"
                 setPadding(16.dp, 16.dp, 16.dp, 8.dp)
                 addView(this)
             }
 
             if (plugin.known.isEmpty()) {
                 TextView(context).apply {
-                    text = "ما ظهرت قنوات مخفية بعد. افتح قائمة قنوات السيرفر ثم ارجع هنا."
+                    text = "ما ظهرت قنوات بعد. افتح قائمة قنوات السيرفر ثم ارجع هنا."
                     setPadding(16.dp, 8.dp, 16.dp, 8.dp)
                     addView(this)
                 }
             }
 
-            for ((id, label) in plugin.known.entries.sortedBy { it.value }) {
-                val (guild, channel) = label.split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                addSwitch("$channel  ($guild)", id in plugin.kept) { on ->
-                    if (on) plugin.kept.add(id) else plugin.kept.remove(id)
-                    plugin.saveKept()
-                    plugin.refreshAll()
+            // Group by server, so channels with the same name in different servers are not confused
+            val grouped = plugin.known.entries
+                .map { (id, v) -> Triple(id, v.split("|", limit = 3), v) }
+                .filter { it.second.size == 3 }
+                .groupBy { it.second[1] }
+            for ((guild, channels) in grouped.entries.sortedBy { it.key }) {
+                TextView(context).apply {
+                    text = guild
+                    setPadding(16.dp, 16.dp, 16.dp, 4.dp)
+                    addView(this)
+                }
+                for ((id, parts, _) in channels.sortedBy { it.second[2] }) {
+                    addSwitch(parts[2], id in plugin.kept) { on ->
+                        if (on) plugin.kept.add(id) else plugin.kept.remove(id)
+                        plugin.saveKept()
+                        plugin.refreshAll()
+                    }
                 }
             }
         }

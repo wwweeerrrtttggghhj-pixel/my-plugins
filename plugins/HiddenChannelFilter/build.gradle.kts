@@ -1,9 +1,11 @@
-version = "1.0.0"
-description = "Hides channels revealed by ShowHiddenChannels except the ones you choose to keep"
+version = "1.1.0"
+description = "Hides all channels, visible or hidden, except the ones you choose to keep"
 
 aliucord {
     changelog.set(
         """
+        # 1.1.0
+        * Works on all channels, not only hidden ones
         # 1.0.0
         * Initial release
         """.trimIndent(),

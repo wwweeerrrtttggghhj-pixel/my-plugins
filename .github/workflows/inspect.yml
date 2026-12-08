@@ -1,0 +1,26 @@
+name: "Inspect"
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - add-membervoice
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew make
+      - name: Inspect
+        run: |
+          J=$(find ~/.gradle -name "discord*.jar" | head -1)
+          for c in com.discord.databinding.UserProfileHeaderViewBinding com.discord.databinding.UserProfileHeaderBadgeBinding com.discord.widgets.user.profile.UserProfileHeaderView 'com.discord.widgets.user.profile.UserProfileHeaderViewModel$ViewState$Loaded'; do echo "### $c"; javap -p -cp "$J" "$c" 2>&1 | grep -vE "copy|component|hashCode|equals|toString|access\\$" | cut -c1-210; done
+          echo "###BADGEADAPTER"; unzip -l "$J" | awk '{print $4}' | grep -iE "BadgesAdapter|ProfileHeader.*Badge" | head

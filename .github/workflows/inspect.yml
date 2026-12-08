@@ -1,0 +1,28 @@
+name: "Inspect"
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - add-membervoice
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew make
+      - name: Inspect
+        run: |
+          J=$(find ~/.gradle -name "discord*.jar" | head -1)
+          echo "###LIST"; unzip -l "$J" | awk '{print $4}' | grep -iE "badge|UserProfile" | grep -v '\$' | head -40
+          for c in com.discord.api.user.UserProfile com.discord.models.domain.ModelUserProfile com.discord.api.user.UserProfileBadge; do echo "### $c"; javap -p -cp "$J" $c 2>&1 | grep -vE "copy|component|hashCode|equals|toString" | cut -c1-200; done
+          echo "###BADGEITEM"; javap -p -cp "$J" com.discord.widgets.user.Badge 2>&1 | cut -c1-200
+          echo "###RESTPROFILE"; javap -p -cp "$J" com.discord.utilities.rest.RestAPI | grep -iE "UserProfile|getUserProfile"| cut -c1-250

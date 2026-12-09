@@ -95,7 +95,7 @@ class BetterAnimations : Plugin() {
         view.scaleX = 1f
         view.scaleY = 1f
         when (style) {
-            Style.FADE -> Unit
+            Style.FADE -> {}
             Style.SLIDE -> view.translationX = 40.dp.toFloat()
             Style.SLIDE_UP -> view.translationY = 60.dp.toFloat()
             Style.ZOOM -> {

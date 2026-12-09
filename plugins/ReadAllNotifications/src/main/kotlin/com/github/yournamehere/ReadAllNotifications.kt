@@ -11,7 +11,7 @@ import com.aliucord.api.CommandsAPI.CommandResult
 import com.aliucord.entities.Plugin
 import com.aliucord.patcher.after
 import com.aliucord.utils.DimenUtils.dp
-import com.aliucord.utils.RxUtils.createActionSubscriber
+import com.aliucord.utils.RxUtils.await
 import com.aliucord.wrappers.ChannelWrapper
 import com.discord.stores.StoreStream
 import com.discord.utilities.rest.RestAPI
@@ -92,13 +92,13 @@ class ReadAllNotifications : Plugin() {
             var dms = 0
             try {
                 val readStates = StoreStream.getReadStates()
-                val unreadGuilds = readStates.unreadGuildIds.toBlocking().first()
-                val unreadChannels = readStates.unreadChannelIds.toBlocking().first()
+                val unreadGuilds: Set<Long> = readStates.unreadGuildIds.await().first ?: emptySet()
+                val unreadChannels: Set<Long> = readStates.unreadChannelIds.await().first ?: emptySet()
 
                 // Servers: one request per server with unread messages, spaced out to avoid rate limits
                 for (guildId in unreadGuilds) {
-                    RestAPI.api.ackGuild(guildId).subscribe(createActionSubscriber<Void> { })
-                    servers++
+                    val (_, err) = RestAPI.api.ackGuild(guildId).await()
+                    if (err != null) logger.error("Failed to mark server $guildId as read", err) else servers++
                     Thread.sleep(350)
                 }
 

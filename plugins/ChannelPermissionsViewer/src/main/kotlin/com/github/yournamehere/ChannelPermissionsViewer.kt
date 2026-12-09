@@ -93,12 +93,19 @@ class ChannelPermissionsViewer : Plugin() {
         return null
     }
 
+    // Runs after every other onConfigure hook (including ShowHiddenChannels, which clears the listeners of
+    // the channels it reveals), so our long-press is not wiped. A row that has no long-press of its own
+    // is one whose listeners were cleared, i.e. a hidden channel, so it gets ours too.
     private fun hookHidden(row: View, channel: Channel) {
-        if (!isHidden(channel)) return
         val id = ChannelWrapper(channel).id
-        row.setOnLongClickListener {
-            open(row.context, id)
-            true
+        val hidden = isHidden(channel)
+        row.post {
+            if (hidden || !row.isLongClickable) {
+                row.setOnLongClickListener {
+                    open(row.context, id)
+                    true
+                }
+            }
         }
     }
 

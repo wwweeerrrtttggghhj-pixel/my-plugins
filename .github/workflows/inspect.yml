@@ -22,4 +22,4 @@ jobs:
       - name: Inspect
         run: |
           J=$(find ~/.gradle -name "discord*.jar" | head -1)
-          for c in com.discord.widgets.channels.list.WidgetChannelsList com.discord.widgets.chat.list.WidgetChatList com.discord.widgets.home.WidgetHome com.discord.widgets.chat.WidgetChat com.discord.widgets.chat.list.adapter.WidgetChatListAdapter com.discord.widgets.guilds.list.WidgetGuildsList; do echo "### $c"; javap -p -cp "$J" "$c" 2>&1 | grep -E "class |void (onViewBound|onResume|configure|onViewBoundOrOnResume|handle|set|update|scroll)|getBinding|Adapter" | grep -v "access\\$" | cut -c1-190 | head -25; done
+          for c in com.discord.stores.StoreChannelsSelected com.discord.widgets.chat.list.model.WidgetChatListModel com.discord.widgets.channels.list.WidgetChannelListModel; do echo "### $c"; javap -p -cp "$J" "$c" 2>&1 | grep -E "class |get[A-Za-z]*\\(|Id" | grep -v "access\\$" | cut -c1-190 | head -25; done

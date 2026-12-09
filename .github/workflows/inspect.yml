@@ -1,0 +1,26 @@
+name: "Inspect"
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - add-membervoice
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew make
+      - name: Inspect
+        run: |
+          J=$(find ~/.gradle -name "discord*.jar" | head -1)
+          echo "###LIST"; unzip -l "$J" | awk '{print $4}' | grep -E "WidgetChannelsListItemChannelActions|WidgetChannelsListItemThreadActions" | grep -v 'Binding' | head
+          for c in com.discord.api.permission.PermissionOverwrite 'com.discord.api.permission.PermissionOverwrite$Type' com.discord.api.role.GuildRole com.discord.widgets.channels.list.WidgetChannelsListItemChannelActions com.discord.api.channel.Channel; do echo "### $c"; javap -p -cp "$J" "$c" 2>&1 | grep -vE "copy|component|hashCode|equals|toString|access\\$|static final int|synthetic" | grep -iE "class|overwrite|allow|deny|permissions|getId|^  public.*\\b(a|b|c|d|e|f|g)\\(\\)|onViewCreated|configureUI|getContentViewResId|Binding|Model|static" | cut -c1-200 | head -40; done

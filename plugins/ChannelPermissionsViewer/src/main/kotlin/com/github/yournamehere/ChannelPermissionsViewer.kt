@@ -123,6 +123,8 @@ class ChannelPermissionsViewer : Plugin() {
     }
 
     // One permission overwrite of the channel, read by field name because the class is obfuscated
+    private class RoleRow(val id: Long, val name: String, val perms: Long)
+
     private class Overwrite(val id: Long, val isRole: Boolean, val allow: Long, val deny: Long)
 
     class PermissionsPage(private val channelId: Long) : SettingsPage() {
@@ -135,7 +137,7 @@ class ChannelPermissionsViewer : Plugin() {
                 return
             }
             val wrapper = ChannelWrapper(channel)
-            val isVoice = wrapper.isVoice
+            val isVoice = channelType(channel).let { it == 2 || it == 13 }
             setActionBarTitle("صلاحيات القناة")
             setActionBarSubtitle((wrapper.name ?: "").replace("​", ""))
 
@@ -146,13 +148,20 @@ class ChannelPermissionsViewer : Plugin() {
             }
         }
 
+        // Channel type read by field name (2 = voice, 13 = stage), since the class is obfuscated
+        private fun channelType(channel: Channel): Int = try {
+            channel.javaClass.getDeclaredField("type").apply { isAccessible = true }.getInt(channel)
+        } catch (e: Throwable) {
+            0
+        }
+
         private fun render(channel: Channel, guildId: Long, isVoice: Boolean) {
             val roles = StoreStream.getGuilds().roles[guildId] ?: emptyMap()
             val overwrites = readOverwrites(channel)
             val roleOw = overwrites.filter { it.isRole }.associateBy { it.id }
             val memberOw = overwrites.filter { !it.isRole }
 
-            val view = if (isVoice) VIEW else VIEW
+            val view = VIEW
             val keyBits = if (isVoice) listOf(VIEW, CONNECT, SPEAK) else listOf(VIEW, SEND, HISTORY)
 
             note("هذا تقدير محسوب من صلاحيات الرولات والتجاوزات اللي وصلت لتطبيقك. قد يختلف عن الواقع في حالات خاصة (مالك، أدمن، ترتيب الرولات).")
@@ -170,14 +179,14 @@ class ChannelPermissionsViewer : Plugin() {
 
             val rows = roles.entries
                 .filter { it.key != guildId }
-                .map { (id, role) -> Triple(id, role.name, effective(id)) }
+                .map { (id, role) -> RoleRow(id, role.name, effective(id)) }
 
-            val allowed = rows.filter { it.third and view != 0L }.sortedBy { it.second.lowercase() }
-            val deniedAll = rows.filter { it.third and view == 0L }
+            val allowed = rows.filter { it.perms and view != 0L }.sortedBy { it.name.lowercase() }
+            val deniedAll = rows.filter { it.perms and view == 0L }
             // Roles with an explicit deny in this channel come first, since that is a deliberate choice
             val denied = deniedAll.sortedWith(
-                compareByDescending<Triple<Long, String, Long>> { (roleOw[it.first]?.deny ?: 0L) and view != 0L }
-                    .thenBy { it.second.lowercase() },
+                compareByDescending<RoleRow> { (roleOw[it.id]?.deny ?: 0L) and view != 0L }
+                    .thenBy { it.name.lowercase() },
             )
 
             // @everyone
@@ -186,14 +195,14 @@ class ChannelPermissionsViewer : Plugin() {
 
             header("الرولات المسموح لها (${allowed.size})")
             if (allowed.isEmpty()) line("ما فيه") else allowed.take(MAX_ROWS).forEach {
-                line("${it.second}: ${describe(it.third, keyBits)}")
+                line("${it.name}: ${describe(it.perms, keyBits)}")
             }
             more(allowed.size)
 
             header("الرولات الممنوعة (${denied.size})")
             if (denied.isEmpty()) line("ما فيه") else denied.take(MAX_ROWS).forEach {
-                val explicit = (roleOw[it.first]?.deny ?: 0L) and view != 0L
-                line("${it.second}${if (explicit) " (منع صريح)" else ""}")
+                val explicit = (roleOw[it.id]?.deny ?: 0L) and view != 0L
+                line("${it.name}${if (explicit) " (منع صريح)" else ""}")
             }
             more(denied.size)
 

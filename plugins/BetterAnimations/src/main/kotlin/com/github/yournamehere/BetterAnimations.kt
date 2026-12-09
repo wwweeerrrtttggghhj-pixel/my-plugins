@@ -3,6 +3,8 @@ package com.github.yournamehere
 import android.app.AlertDialog
 import android.content.Context
 import android.os.Bundle
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.BounceInterpolator
@@ -53,8 +55,8 @@ class BetterAnimations : Plugin() {
     }
 
     // One animated place in the app: on/off switch and its own style
-    class Target(val key: String, val title: String, defaultStyle: Style) {
-        @Volatile var on = true
+    class Target(val key: String, val title: String, defaultStyle: Style, val defaultOn: Boolean = true) {
+        @Volatile var on = defaultOn
         @Volatile var style = defaultStyle
         val defaultName = defaultStyle.name
     }
@@ -62,7 +64,10 @@ class BetterAnimations : Plugin() {
     val guilds = Target("guilds", "تبديل السيرفرات", Style.SLIDE_RIGHT)
     val channels = Target("channels", "تبديل القنوات", Style.FADE)
     val profile = Target("profile", "فتح البروفايل", Style.SLIDE_UP)
-    val targets = listOf(guilds, channels, profile)
+    val sheets = Target("sheets", "القوائم السفلية والنوافذ", Style.ZOOM_IN)
+    val settingsPages = Target("settingsPages", "صفحات الإعدادات", Style.SLIDE_RIGHT)
+    val otherScreens = Target("otherScreens", "باقي الشاشات (تجريبي)", Style.FADE, defaultOn = false)
+    val targets = listOf(guilds, channels, profile, sheets, settingsPages, otherScreens)
 
     @Volatile var easing = Easing.SMOOTH
     @Volatile var durationMs = 300L
@@ -77,7 +82,7 @@ class BetterAnimations : Plugin() {
 
     override fun start(context: Context) {
         for (t in targets) {
-            t.on = settings.getBool("${t.key}_on", true)
+            t.on = settings.getBool("${t.key}_on", t.defaultOn)
             t.style = Style.values().firstOrNull { it.name == settings.getString("${t.key}_style", t.defaultName) }
                 ?: Style.valueOf(t.defaultName)
         }
@@ -108,6 +113,8 @@ class BetterAnimations : Plugin() {
             }
         }
 
+        hookFragments()
+
         // The profile sheet redraws many times while it loads, so each sheet is animated only once
         patcher.after<WidgetUserSheet>("configureUI", WidgetUserSheetViewModel.ViewState::class.java) { _ ->
             try {
@@ -116,6 +123,28 @@ class BetterAnimations : Plugin() {
                 animate(root, profile.style)
             } catch (e: Throwable) {
                 logger.error("Profile animation failed", e)
+            }
+        }
+    }
+
+    // Every screen, sheet and dialog goes through Fragment.onViewCreated, so one hook covers them all.
+    // The ones handled above are skipped, and each fragment is animated only once.
+    private fun hookFragments() {
+        patcher.after<Fragment>("onViewCreated", View::class.java, Bundle::class.java) { param ->
+            try {
+                val v = param.args[0] as View
+                val name = this.javaClass.name
+                if (this is WidgetChatList || this is WidgetChannelsList || this is WidgetUserSheet) return@after
+                if (!animatedSheets.add(this)) return@after
+
+                val target = when {
+                    this is DialogFragment -> sheets
+                    name.startsWith("com.discord.widgets.settings") || name.startsWith("com.aliucord") -> settingsPages
+                    else -> otherScreens
+                }
+                if (target.on) animate(v, target.style)
+            } catch (e: Throwable) {
+                logger.error("Screen animation failed", e)
             }
         }
     }
@@ -224,7 +253,7 @@ class BetterAnimations : Plugin() {
             }
 
             TextView(context).apply {
-                text = "اضغط على أي خيار تختار منه. تتطبق الحركة عند تبديل السيرفر أو القناة أو فتح بروفايل."
+                text = "اضغط على أي خيار تختار منه. \"باقي الشاشات\" تجريبي ومطفي افتراضياً، فعّله إذا تبي الحركة على كل شاشة."
                 setPadding(16.dp, 8.dp, 16.dp, 16.dp)
                 addView(this)
             }

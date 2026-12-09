@@ -1,9 +1,14 @@
 package com.github.yournamehere
 
+import android.app.AlertDialog
 import android.content.Context
 import android.os.Bundle
 import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.BounceInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.Interpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.TextView
 import com.aliucord.Utils
 import com.aliucord.annotations.AliucordPlugin
@@ -16,46 +21,74 @@ import com.discord.widgets.channels.list.WidgetChannelListModel
 import com.discord.widgets.channels.list.WidgetChannelsList
 import com.discord.widgets.chat.list.WidgetChatList
 import com.discord.widgets.chat.list.model.WidgetChatListModel
+import com.discord.widgets.user.usersheet.WidgetUserSheet
+import com.discord.widgets.user.usersheet.WidgetUserSheetViewModel
+import java.util.Collections
+import java.util.WeakHashMap
+import kotlin.random.Random
 
 @AliucordPlugin(requiresRestart = false)
 @Suppress("unused")
 class BetterAnimations : Plugin() {
-    private enum class Style(val label: String) {
+    enum class Style(val label: String) {
         FADE("تلاشي"),
-        SLIDE("انزلاق جانبي"),
+        SLIDE_RIGHT("انزلاق من اليمين"),
+        SLIDE_LEFT("انزلاق من اليسار"),
         SLIDE_UP("انزلاق من تحت"),
-        ZOOM("تكبير"),
+        SLIDE_DOWN("انزلاق من فوق"),
+        ZOOM_IN("تكبير"),
+        ZOOM_OUT("تصغير"),
+        FLIP("قلب"),
+        ROTATE("دوران خفيف"),
+        BOUNCE("ارتداد"),
+        ELASTIC("مرونة"),
+        RANDOM("عشوائي"),
     }
 
-    @Volatile private var guildsOn = true
-    @Volatile private var channelsOn = true
-    @Volatile private var guildStyle = Style.SLIDE
-    @Volatile private var channelStyle = Style.FADE
-    @Volatile private var durationMs = 250L
+    enum class Easing(val label: String) {
+        SMOOTH("ناعم"),
+        SPRING("نابض"),
+        BOUNCE("ارتداد"),
+        EASE("بداية ونهاية هادئة"),
+    }
+
+    // One animated place in the app: on/off switch and its own style
+    class Target(val key: String, val title: String, defaultStyle: Style) {
+        @Volatile var on = true
+        @Volatile var style = defaultStyle
+        val defaultName = defaultStyle.name
+    }
+
+    val guilds = Target("guilds", "تبديل السيرفرات", Style.SLIDE_RIGHT)
+    val channels = Target("channels", "تبديل القنوات", Style.FADE)
+    val profile = Target("profile", "فتح البروفايل", Style.SLIDE_UP)
+    val targets = listOf(guilds, channels, profile)
+
+    @Volatile var easing = Easing.SMOOTH
+    @Volatile var durationMs = 300L
 
     private var lastGuildId = 0L
     private var lastChannelId = 0L
+    private val animatedSheets = Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
 
     init {
         settingsTab = SettingsTab(Sheet::class.java, SettingsTab.Type.BOTTOM_SHEET).withArgs(this)
     }
 
     override fun start(context: Context) {
-        guildsOn = settings.getBool(KEY_GUILDS_ON, true)
-        channelsOn = settings.getBool(KEY_CHANNELS_ON, true)
-        guildStyle = styleOf(settings.getString(KEY_GUILD_STYLE, Style.SLIDE.name), Style.SLIDE)
-        channelStyle = styleOf(settings.getString(KEY_CHANNEL_STYLE, Style.FADE.name), Style.FADE)
-        durationMs = settings.getString(KEY_DURATION, "250").toLongOrNull() ?: 250L
+        for (t in targets) {
+            t.on = settings.getBool("${t.key}_on", true)
+            t.style = Style.values().firstOrNull { it.name == settings.getString("${t.key}_style", t.defaultName) }
+                ?: Style.valueOf(t.defaultName)
+        }
+        easing = Easing.values().firstOrNull { it.name == settings.getString(KEY_EASING, Easing.SMOOTH.name) } ?: Easing.SMOOTH
+        durationMs = settings.getString(KEY_DURATION, "300").toLongOrNull() ?: 300L
 
-        // Chat area: the model carries the id of the channel that is now shown
-        patcher.after<WidgetChatList>(
-            "configureUI",
-            WidgetChatListModel::class.java,
-        ) { param ->
+        patcher.after<WidgetChatList>("configureUI", WidgetChatListModel::class.java) { param ->
             try {
                 val id = (param.args[0] as WidgetChatListModel).channelId
-                if (lastChannelId != 0L && id != lastChannelId && channelsOn) {
-                    this.view?.let { animate(it, channelStyle) }
+                if (lastChannelId != 0L && id != lastChannelId && channels.on) {
+                    this.view?.let { animate(it, channels.style) }
                 }
                 lastChannelId = id
             } catch (e: Throwable) {
@@ -63,19 +96,26 @@ class BetterAnimations : Plugin() {
             }
         }
 
-        // Channel list on the left: animates when you move to another server
-        patcher.after<WidgetChannelsList>(
-            "configureUI",
-            WidgetChannelListModel::class.java,
-        ) { param ->
+        patcher.after<WidgetChannelsList>("configureUI", WidgetChannelListModel::class.java) { param ->
             try {
                 val id = (param.args[0] as WidgetChannelListModel).selectedGuild?.id ?: return@after
-                if (lastGuildId != 0L && id != lastGuildId && guildsOn) {
-                    this.view?.let { animate(it, guildStyle) }
+                if (lastGuildId != 0L && id != lastGuildId && guilds.on) {
+                    this.view?.let { animate(it, guilds.style) }
                 }
                 lastGuildId = id
             } catch (e: Throwable) {
                 logger.error("Server animation failed", e)
+            }
+        }
+
+        // The profile sheet redraws many times while it loads, so each sheet is animated only once
+        patcher.after<WidgetUserSheet>("configureUI", WidgetUserSheetViewModel.ViewState::class.java) { _ ->
+            try {
+                if (!profile.on || !animatedSheets.add(this)) return@after
+                val root = WidgetUserSheet.`access$getBinding$p`(this).root
+                animate(root, profile.style)
+            } catch (e: Throwable) {
+                logger.error("Profile animation failed", e)
             }
         }
     }
@@ -84,42 +124,76 @@ class BetterAnimations : Plugin() {
         patcher.unpatchAll()
     }
 
-    private fun styleOf(name: String, fallback: Style) =
-        Style.values().firstOrNull { it.name == name } ?: fallback
-
-    private fun animate(view: View, style: Style) {
-        view.animate().cancel()
-        view.alpha = 0f
-        view.translationX = 0f
-        view.translationY = 0f
-        view.scaleX = 1f
-        view.scaleY = 1f
-        when (style) {
-            Style.FADE -> {}
-            Style.SLIDE -> view.translationX = 40.dp.toFloat()
-            Style.SLIDE_UP -> view.translationY = 60.dp.toFloat()
-            Style.ZOOM -> {
-                view.scaleX = 0.92f
-                view.scaleY = 0.92f
-            }
+    private fun interpolator(style: Style): Interpolator = when (style) {
+        Style.BOUNCE -> BounceInterpolator()
+        Style.ELASTIC -> OvershootInterpolator(2.2f)
+        else -> when (easing) {
+            Easing.SMOOTH -> DecelerateInterpolator()
+            Easing.SPRING -> OvershootInterpolator(1.4f)
+            Easing.BOUNCE -> BounceInterpolator()
+            Easing.EASE -> AccelerateDecelerateInterpolator()
         }
+    }
+
+    private fun animate(view: View, requested: Style) {
+        val style = if (requested == Style.RANDOM) {
+            val options = Style.values().filter { it != Style.RANDOM }
+            options[Random.nextInt(options.size)]
+        } else {
+            requested
+        }
+
+        view.animate().cancel()
+        reset(view)
+        view.alpha = 0f
+        when (style) {
+            Style.SLIDE_RIGHT -> view.translationX = 48.dp.toFloat()
+            Style.SLIDE_LEFT -> view.translationX = (-48).dp.toFloat()
+            Style.SLIDE_UP, Style.BOUNCE -> view.translationY = 64.dp.toFloat()
+            Style.SLIDE_DOWN -> view.translationY = (-64).dp.toFloat()
+            Style.ZOOM_IN -> {
+                view.scaleX = 0.88f
+                view.scaleY = 0.88f
+            }
+            Style.ZOOM_OUT -> {
+                view.scaleX = 1.12f
+                view.scaleY = 1.12f
+            }
+            Style.FLIP -> {
+                view.cameraDistance = 8000f * view.resources.displayMetrics.density
+                view.rotationY = 70f
+            }
+            Style.ROTATE -> view.rotation = -6f
+            Style.ELASTIC -> {
+                view.scaleX = 0.7f
+                view.scaleY = 0.7f
+            }
+            else -> {}
+        }
+
         view.animate()
             .alpha(1f)
             .translationX(0f)
             .translationY(0f)
             .scaleX(1f)
             .scaleY(1f)
+            .rotation(0f)
+            .rotationY(0f)
             .setDuration(durationMs)
-            .setInterpolator(DecelerateInterpolator())
-            .withEndAction {
-                // Always leave the view exactly as it was
-                view.alpha = 1f
-                view.translationX = 0f
-                view.translationY = 0f
-                view.scaleX = 1f
-                view.scaleY = 1f
-            }
+            .setInterpolator(interpolator(style))
+            .withEndAction { reset(view) }
             .start()
+    }
+
+    // Always leaves the view exactly as the app expects it
+    private fun reset(view: View) {
+        view.alpha = 1f
+        view.translationX = 0f
+        view.translationY = 0f
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.rotation = 0f
+        view.rotationY = 0f
     }
 
     class Sheet(private val plugin: BetterAnimations) : BottomSheet() {
@@ -127,33 +201,30 @@ class BetterAnimations : Plugin() {
             super.onViewCreated(view, bundle)
             val context = requireContext()
 
-            switch("أنميشن تبديل السيرفرات", plugin.guildsOn) {
-                plugin.guildsOn = it
-                plugin.settings.setBool(KEY_GUILDS_ON, it)
-            }
-            cycle("شكل أنميشن السيرفرات: ", { plugin.guildStyle.label }) {
-                plugin.guildStyle = Style.values()[(plugin.guildStyle.ordinal + 1) % Style.values().size]
-                plugin.settings.setString(KEY_GUILD_STYLE, plugin.guildStyle.name)
-            }
-
-            switch("أنميشن تبديل القنوات", plugin.channelsOn) {
-                plugin.channelsOn = it
-                plugin.settings.setBool(KEY_CHANNELS_ON, it)
-            }
-            cycle("شكل أنميشن القنوات: ", { plugin.channelStyle.label }) {
-                plugin.channelStyle = Style.values()[(plugin.channelStyle.ordinal + 1) % Style.values().size]
-                plugin.settings.setString(KEY_CHANNEL_STYLE, plugin.channelStyle.name)
+            for (t in plugin.targets) {
+                switch(t.title, t.on) {
+                    t.on = it
+                    plugin.settings.setBool("${t.key}_on", it)
+                }
+                picker("الشكل", { t.style.label }, Style.values().map { it.label }) { index ->
+                    t.style = Style.values()[index]
+                    plugin.settings.setString("${t.key}_style", t.style.name)
+                }
             }
 
-            cycle("السرعة: ", { "${plugin.durationMs} ms" }) {
-                val options = listOf(150L, 250L, 400L, 600L)
-                val next = options[(options.indexOf(plugin.durationMs) + 1) % options.size]
-                plugin.durationMs = next
-                plugin.settings.setString(KEY_DURATION, next.toString())
+            picker("الحركة", { plugin.easing.label }, Easing.values().map { it.label }) { index ->
+                plugin.easing = Easing.values()[index]
+                plugin.settings.setString(KEY_EASING, plugin.easing.name)
+            }
+
+            val speeds = listOf(150L, 300L, 500L, 800L)
+            picker("السرعة", { "${plugin.durationMs} ms" }, speeds.map { "$it ms" }) { index ->
+                plugin.durationMs = speeds[index]
+                plugin.settings.setString(KEY_DURATION, speeds[index].toString())
             }
 
             TextView(context).apply {
-                text = "اضغط على الخيار عشان يتغير للي بعده. يتطبق عند تبديل السيرفر أو القناة."
+                text = "اضغط على أي خيار تختار منه. تتطبق الحركة عند تبديل السيرفر أو القناة أو فتح بروفايل."
                 setPadding(16.dp, 8.dp, 16.dp, 16.dp)
                 addView(this)
             }
@@ -166,13 +237,19 @@ class BetterAnimations : Plugin() {
             addView(item)
         }
 
-        private fun cycle(prefix: String, current: () -> String, onClick: () -> Unit) {
-            TextView(requireContext()).apply {
-                text = prefix + current()
-                setPadding(16.dp, 12.dp, 16.dp, 12.dp)
+        private fun picker(title: String, current: () -> String, options: List<String>, onPick: (Int) -> Unit) {
+            val ctx = requireContext()
+            TextView(ctx).apply {
+                text = "$title: ${current()}"
+                setPadding(32.dp, 10.dp, 16.dp, 10.dp)
                 setOnClickListener {
-                    onClick()
-                    text = prefix + current()
+                    AlertDialog.Builder(ctx)
+                        .setTitle(title)
+                        .setItems(options.toTypedArray()) { _, which ->
+                            onPick(which)
+                            text = "$title: ${current()}"
+                        }
+                        .show()
                 }
                 addView(this)
             }
@@ -180,10 +257,7 @@ class BetterAnimations : Plugin() {
     }
 
     private companion object {
-        const val KEY_GUILDS_ON = "guildsOn"
-        const val KEY_CHANNELS_ON = "channelsOn"
-        const val KEY_GUILD_STYLE = "guildStyle"
-        const val KEY_CHANNEL_STYLE = "channelStyle"
+        const val KEY_EASING = "easing"
         const val KEY_DURATION = "duration"
     }
 }

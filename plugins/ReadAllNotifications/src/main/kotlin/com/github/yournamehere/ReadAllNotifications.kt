@@ -13,6 +13,7 @@ import com.aliucord.patcher.after
 import com.aliucord.utils.DimenUtils.dp
 import com.aliucord.utils.RxUtils.await
 import com.aliucord.wrappers.ChannelWrapper
+import com.discord.databinding.WidgetChannelsListItemActionsBinding
 import com.discord.stores.StoreStream
 import com.discord.utilities.rest.RestAPI
 import com.discord.widgets.channels.list.WidgetChannelsListItemChannelActions
@@ -36,9 +37,12 @@ class ReadAllNotifications : Plugin() {
             WidgetChannelsListItemChannelActions.Model::class.java,
         ) { _ ->
             try {
-                val root = this.view as? ViewGroup ?: return@after
-                if (root.findViewWithTag<View>(TAG_BUTTON) != null) return@after
-                val container = findVerticalContainer(root) ?: return@after
+                val binding = WidgetChannelsListItemChannelActions::class.java.getDeclaredMethod("getBinding")
+                    .apply { isAccessible = true }
+                    .invoke(this) as WidgetChannelsListItemActionsBinding
+                val root = binding.root as ViewGroup
+                val container = root.getChildAt(0) as? LinearLayout ?: return@after
+                if (container.findViewWithTag<View>(TAG_BUTTON) != null) return@after
 
                 // Put it right before the app's own "Mark As Read" entry when there is one
                 var index = container.childCount
@@ -55,7 +59,7 @@ class ReadAllNotifications : Plugin() {
                     text = "تعليم كل الإشعارات كمقروءة"
                     setPadding(16.dp, 14.dp, 16.dp, 14.dp)
                     setOnClickListener {
-                        this@after.dismiss()
+                        dismiss()
                         readAll()
                     }
                 }
@@ -69,14 +73,6 @@ class ReadAllNotifications : Plugin() {
     override fun stop(context: Context) {
         patcher.unpatchAll()
         commands.unregisterAll()
-    }
-
-    private fun findVerticalContainer(v: View): LinearLayout? {
-        if (v is LinearLayout && v.orientation == LinearLayout.VERTICAL && v.childCount > 1) return v
-        if (v is ViewGroup) {
-            for (i in 0 until v.childCount) findVerticalContainer(v.getChildAt(i))?.let { return it }
-        }
-        return null
     }
 
     private fun readAll() {

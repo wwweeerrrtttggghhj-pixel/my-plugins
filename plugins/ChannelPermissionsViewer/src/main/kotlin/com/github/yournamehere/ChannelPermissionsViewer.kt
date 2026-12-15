@@ -16,6 +16,7 @@ import com.aliucord.wrappers.ChannelWrapper
 import com.aliucord.wrappers.GuildRoleWrapper.Companion.name
 import com.aliucord.wrappers.GuildRoleWrapper.Companion.permissions
 import com.discord.api.channel.Channel
+import com.discord.databinding.WidgetChannelsListItemActionsBinding
 import com.discord.api.voice.state.VoiceState
 import com.discord.models.member.GuildMember
 import com.discord.stores.StoreStream
@@ -34,24 +35,30 @@ class ChannelPermissionsViewer : Plugin() {
         patcher.after<WidgetChannelsListItemChannelActions>(
             "configureUI",
             WidgetChannelsListItemChannelActions.Model::class.java,
-        ) { _ ->
+        ) { param ->
             try {
-                val root = this.view as? ViewGroup ?: return@after
-                if (root.findViewWithTag<View>(TAG_BUTTON) != null) return@after
-                val channelId = arguments?.getLong(intentExtraName()) ?: return@after
-                if (channelId == 0L) return@after
+                val model = param.args[0] as? WidgetChannelsListItemChannelActions.Model ?: return@after
+                val channelId = ChannelWrapper(model.channel).id
 
-                val container = findVerticalContainer(root) ?: return@after
-                TextView(root.context, null, 0, R.i.UiKit_Settings_Item).apply {
+                // Same way other plugins find the menu: through the fragment's view binding
+                val binding = WidgetChannelsListItemChannelActions::class.java.getDeclaredMethod("getBinding")
+                    .apply { isAccessible = true }
+                    .invoke(this) as WidgetChannelsListItemActionsBinding
+                val root = binding.root as ViewGroup
+                val container = root.getChildAt(0) as? LinearLayout ?: return@after
+
+                if (container.findViewWithTag<View>(TAG_BUTTON) != null) return@after
+
+                val item = TextView(root.context, null, 0, R.i.UiKit_Settings_Item).apply {
                     tag = TAG_BUTTON
                     text = "معلومات القناة"
                     setPadding(16.dp, 14.dp, 16.dp, 14.dp)
                     setOnClickListener {
-                        this@after.dismiss()
+                        dismiss()
                         open(root.context, channelId)
                     }
-                    container.addView(this)
                 }
+                container.addView(item)
             } catch (e: Throwable) {
                 logger.error("Failed to add channel info button", e)
             }
@@ -60,19 +67,6 @@ class ChannelPermissionsViewer : Plugin() {
 
     override fun stop(context: Context) {
         patcher.unpatchAll()
-    }
-
-    private fun intentExtraName(): String =
-        WidgetChannelsListItemChannelActions::class.java.getDeclaredField("INTENT_EXTRA_CHANNEL_ID")
-            .apply { isAccessible = true }
-            .get(null) as String
-
-    private fun findVerticalContainer(v: View): LinearLayout? {
-        if (v is LinearLayout && v.orientation == LinearLayout.VERTICAL && v.childCount > 1) return v
-        if (v is ViewGroup) {
-            for (i in 0 until v.childCount) findVerticalContainer(v.getChildAt(i))?.let { return it }
-        }
-        return null
     }
 
     private fun open(context: Context, channelId: Long) {

@@ -83,6 +83,7 @@ class ChannelPermissionsViewer : Plugin() {
         }
     }
 
+    private class Person(val id: Long, val name: String, val flags: String)
     private class RoleRow(val id: Long, val name: String, val perms: Long)
     private class Overwrite(val id: Long, val isRole: Boolean, val allow: Long, val deny: Long)
 
@@ -169,11 +170,12 @@ class ChannelPermissionsViewer : Plugin() {
                         if (bool(state, "selfVideo")) append(" 📷")
                         if (bool(state, "selfStream")) append(" 🔴 بث")
                     }
-                    Triple(userId, name, flags)
-                }.sortedBy { it.second.lowercase() }
+                    Person(userId, name, flags)
+                }.sortedBy { it.name.lowercase() }
 
-                for ((userId, name, flags) in rows) {
-                    makeLine(name + flags).apply {
+                for (person in rows) {
+                    val userId = person.id
+                    makeLine(person.name + person.flags).apply {
                         setOnClickListener {
                             try {
                                 com.discord.widgets.user.usersheet.WidgetUserSheet.Companion.`show$default`(

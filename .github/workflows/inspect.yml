@@ -1,0 +1,28 @@
+name: "Inspect"
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - add-membervoice
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew make
+      - name: Inspect
+        run: |
+          J=$(find ~/.gradle -name "discord*.jar" | head -1)
+          echo "### ADAPTER"; javap -p -cp "$J" com.discord.widgets.channels.list.WidgetChannelsListAdapter | grep -E "setData|getItems|items|Data|submit|List<" | cut -c1-220
+          echo "### MODELGET"; javap -p -cp "$J" com.discord.widgets.channels.list.WidgetChannelListModel | grep -E "getItems|List<|class |selectedGuild" | cut -c1-220
+          echo "### LISTFRAG"; javap -p -cp "$J" com.discord.widgets.channels.list.WidgetChannelsList | grep -E "configureUI|setData|adapter|Adapter" | cut -c1-200
+          echo "### BASEADAPTER"; javap -p -cp "$J" com.discord.utilities.mg_recycler.MGRecyclerAdapterSimple | grep -E "setData|getData|data" | cut -c1-200

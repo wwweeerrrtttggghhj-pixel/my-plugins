@@ -6,7 +6,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.recyclerview.widget.RecyclerView
 import com.aliucord.Utils
 import com.aliucord.annotations.AliucordPlugin
 import com.aliucord.api.CommandsAPI.CommandResult
@@ -29,21 +28,16 @@ import com.discord.widgets.channels.list.items.ChannelListItemTextChannel
 import com.discord.widgets.channels.list.items.ChannelListItemThread
 import com.discord.widgets.channels.list.items.ChannelListItemVoiceChannel
 import com.discord.widgets.channels.list.items.ChannelListItemVoiceUser
+import com.discord.utilities.mg_recycler.MGRecyclerAdapterSimple
 import com.lytefast.flexinput.R
 import org.json.JSONArray
-import java.util.WeakHashMap
+import de.robv.android.xposed.XC_MethodHook
+import java.lang.ref.WeakReference
 
 @AliucordPlugin(requiresRestart = false)
 @Suppress("unused")
 class ChannelHider : Plugin() {
-    // The row's channel is kept so the row can be re-evaluated whenever the hidden list changes
-    private class Row(var channel: Channel)
-
     private class Known(val id: Long, val guildId: Long, val guild: String, val label: String, val isCategory: Boolean)
-
-    private val rows = WeakHashMap<View, Row>()
-    private val originalHeights = WeakHashMap<View, Int>()
-    private val hiddenByUs = WeakHashMap<View, Boolean>()
 
     // Ids of categories and channels the user chose to hide
     private val hidden = HashSet<Long>()
@@ -51,6 +45,11 @@ class ChannelHider : Plugin() {
     // Everything seen in the channel list, saved so the settings sheet works after a restart
     private val known = LinkedHashMap<Long, Known>()
     private var revealAll = false
+
+    // The full, unfiltered list the app last gave the adapter, and the adapter itself.
+    // Kept so the list can be filtered again right away when the hidden set changes.
+    private var lastItems: List<ChannelListItem> = emptyList()
+    private var adapterRef: WeakReference<WidgetChannelsListAdapter>? = null
 
     init {
         settingsTab = SettingsTab(Sheet::class.java, SettingsTab.Type.BOTTOM_SHEET).withArgs(this)
@@ -68,15 +67,27 @@ class ChannelHider : Plugin() {
             logger.error("Failed to read saved channels", e)
         }
 
-        // Every kind of row that belongs to a channel is hooked, so children of a hidden category
-        // and the people inside a hidden voice channel disappear together with it
-        hookRow<WidgetChannelsListAdapter.ItemChannelCategory> { (it as? ChannelListItemCategory)?.channel }
-        hookRow<WidgetChannelsListAdapter.ItemChannelText> { (it as? ChannelListItemTextChannel)?.channel }
-        hookRow<WidgetChannelsListAdapter.ItemChannelVoice> { (it as? ChannelListItemVoiceChannel)?.channel }
-        hookRow<WidgetChannelsListAdapter.ItemChannelStageVoice> { (it as? ChannelListItemStageVoiceChannel)?.channel }
-        hookRow<WidgetChannelsListAdapter.ItemChannelThread> { (it as? ChannelListItemThread)?.channel }
-        hookRow<WidgetChannelsListAdapter.ItemVoiceUser> { (it as? ChannelListItemVoiceUser)?.channel }
-        hookRow<WidgetChannelsListAdapter.ItemStageChannelAudienceCount> { (it as? ChannelListItemStageAudienceCount)?.channel }
+        // The list is filtered before the adapter gets it, so the remaining rows are laid out normally.
+        // Only rows that belong to a hidden channel or category are dropped; the server header and every
+        // other kind of row are never touched.
+        patcher.patch(
+            MGRecyclerAdapterSimple::class.java.getDeclaredMethod("setData", List::class.java),
+            object : XC_MethodHook() {
+                @Suppress("UNCHECKED_CAST")
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val adapter = param.thisObject as? WidgetChannelsListAdapter ?: return
+                    try {
+                        val items = param.args[0] as? List<ChannelListItem> ?: return
+                        lastItems = items
+                        adapterRef = WeakReference(adapter)
+                        items.forEach { item -> channelOf(item)?.let { if (isListedKind(item)) remember(it) } }
+                        param.args[0] = filtered(items)
+                    } catch (e: Throwable) {
+                        logger.error("ChannelHider filter failed, showing the full list", e)
+                    }
+                }
+            },
+        )
 
         // Long-press a channel or category -> "hide" entry in the menu
         patcher.after<WidgetChannelsListItemChannelActions>(
@@ -118,12 +129,12 @@ class ChannelHider : Plugin() {
         commands.registerCommand("unhideall", "Bring back every hidden channel and category") {
             hidden.clear()
             saveHidden()
-            Utils.mainThread.post { refreshAll() }
+            refreshAll()
             CommandResult("تم إرجاع كل القنوات والأقسام المخفية", null, false)
         }
         commands.registerCommand("showhidden", "Temporarily show or hide the channels you hid") {
             revealAll = !revealAll
-            Utils.mainThread.post { refreshAll() }
+            refreshAll()
             CommandResult(if (revealAll) "تم إظهار المخفي مؤقتاً" else "رجع الإخفاء", null, false)
         }
     }
@@ -132,24 +143,30 @@ class ChannelHider : Plugin() {
         patcher.unpatchAll()
         revealAll = true
         refreshAll()
-        rows.clear()
     }
 
-    private inline fun <reified T : Any> hookRow(crossinline channelOf: (ChannelListItem) -> Channel?) {
-        patcher.after<T>("onConfigure", Int::class.javaPrimitiveType!!, ChannelListItem::class.java) { param ->
-            try {
-                val channel = channelOf(param.args[1] as ChannelListItem) ?: return@after
-                val itemView = (this as RecyclerView.ViewHolder).itemView
-                rows.getOrPut(itemView) { Row(channel) }.channel = channel
-                if (this is WidgetChannelsListAdapter.ItemChannelCategory ||
-                    this is WidgetChannelsListAdapter.ItemChannelText ||
-                    this is WidgetChannelsListAdapter.ItemChannelVoice ||
-                    this is WidgetChannelsListAdapter.ItemChannelStageVoice
-                ) remember(channel)
-                apply(itemView, rows[itemView]!!)
-            } catch (e: Throwable) {
-                logger.error("ChannelHider row failed", e)
-            }
+    // The channel a list row belongs to, or null for rows with none (server header, invite, events...)
+    private fun channelOf(item: ChannelListItem): Channel? = when (item) {
+        is ChannelListItemCategory -> item.channel
+        is ChannelListItemTextChannel -> item.channel
+        is ChannelListItemVoiceChannel -> item.channel
+        is ChannelListItemStageVoiceChannel -> item.channel
+        is ChannelListItemThread -> item.channel
+        is ChannelListItemVoiceUser -> item.channel
+        is ChannelListItemStageAudienceCount -> item.channel
+        else -> null
+    }
+
+    // Only real channels and categories are remembered for the settings list, not threads or people
+    private fun isListedKind(item: ChannelListItem) =
+        item is ChannelListItemCategory || item is ChannelListItemTextChannel ||
+            item is ChannelListItemVoiceChannel || item is ChannelListItemStageVoiceChannel
+
+    private fun filtered(items: List<ChannelListItem>): List<ChannelListItem> {
+        if (revealAll || hidden.isEmpty()) return items
+        return items.filter { item ->
+            val channel = channelOf(item)
+            channel == null || !isHiddenChannel(channel)
         }
     }
 
@@ -200,27 +217,15 @@ class ChannelHider : Plugin() {
         settings.setString(KEY_KNOWN, arr.toString())
     }
 
-    // ---- hiding ---------------------------------------------------------------------------------------
-
-    private fun apply(view: View, row: Row) {
-        val hide = !revealAll && isHiddenChannel(row.channel)
-        val params = view.layoutParams ?: return
-
-        if (hide) {
-            if (!originalHeights.containsKey(view)) originalHeights[view] = params.height
-            hiddenByUs[view] = true
-            view.visibility = View.GONE
-            params.height = 0
-            view.layoutParams = params
-        } else if (hiddenByUs.remove(view) != null) {
-            view.visibility = View.VISIBLE
-            params.height = originalHeights[view] ?: ViewGroup.LayoutParams.WRAP_CONTENT
-            view.layoutParams = params
-        }
-    }
-
+    // Feeds the last full list back through the hooked setData, which filters it again
     private fun refreshAll() {
-        for ((view, row) in rows.entries.toList()) apply(view, row)
+        Utils.mainThread.post {
+            try {
+                adapterRef?.get()?.setData(lastItems)
+            } catch (e: Throwable) {
+                logger.error("Failed to refresh the channel list", e)
+            }
+        }
     }
 
     private fun saveHidden() {

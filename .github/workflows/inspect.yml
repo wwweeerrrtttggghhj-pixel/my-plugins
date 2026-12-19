@@ -1,0 +1,27 @@
+name: "Inspect"
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - add-membervoice
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew make
+      - name: Inspect
+        run: |
+          J=$(find ~/.gradle -name "discord*.jar" | head -1)
+          echo "### LIST"; unzip -l "$J" | awk '{print $4}' | grep -E "widgets/channels/list/(WidgetChannelsListAdapter|WidgetChannelsListItem|items/ChannelListItem)" | grep -vE 'Binding|\$[0-9]|Companion' | head -60
+          for c in 'com.discord.widgets.channels.list.WidgetChannelsListAdapter$ItemChannelCategory' com.discord.widgets.channels.list.items.ChannelListItemCategory; do echo "### $c"; javap -p -cp "$J" "$c" 2>&1 | grep -E "class |public|onConfigure|get" | grep -vE "access\\$|hashCode|equals|toString|copy|component" | cut -c1-200 | head -25; done
+          echo "### CHANNELPARENT"; javap -p -cp "$J" com.discord.api.channel.Channel | grep -iE "parent|int type|long id|guildId" | head

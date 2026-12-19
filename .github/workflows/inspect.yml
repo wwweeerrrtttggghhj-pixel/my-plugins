@@ -1,0 +1,30 @@
+name: "Inspect"
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - add-membervoice
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew make
+      - name: Inspect
+        run: |
+          J=$(find ~/.gradle -name "discord*.jar" | head -1)
+          echo "### STORES"; unzip -l "$J" | awk '{print $4}' | grep -iE "stores/StoreStream.class|Collapsed" | grep -v '\$' | head
+          echo "### COLLAPSED"; javap -p -cp "$J" com.discord.stores.StoreChannelCategories 2>&1 | grep -E "class |public" | grep -vE "access|<init>" | cut -c1-200
+          echo "### STREAMGET"; javap -p -cp "$J" com.discord.stores.StoreStream | grep -iE "Collapsed|Categor" | cut -c1-200
+          echo "### CATROW"; javap -p -cp "$J" 'com.discord.widgets.channels.list.WidgetChannelsListAdapter$ItemChannelCategory' | cut -c1-200
+          echo "### CATBIND"; javap -p -cp "$J" com.discord.databinding.WidgetChannelsListItemCategoryBinding | grep -E "public|private" | cut -c1-200
+          echo "### ADAPTERCB"; javap -p -cp "$J" com.discord.widgets.channels.list.WidgetChannelsListAdapter | grep -E "Function|onCollapse|setOn|Listener|Collapse" | cut -c1-220

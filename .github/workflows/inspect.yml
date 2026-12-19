@@ -22,9 +22,5 @@ jobs:
       - name: Inspect
         run: |
           J=$(find ~/.gradle -name "discord*.jar" | head -1)
-          echo "### STORES"; unzip -l "$J" | awk '{print $4}' | grep -iE "stores/StoreStream.class|Collapsed" | grep -v '\$' | head
-          echo "### COLLAPSED"; javap -p -cp "$J" com.discord.stores.StoreChannelCategories 2>&1 | grep -E "class |public" | grep -vE "access|<init>" | cut -c1-200
-          echo "### STREAMGET"; javap -p -cp "$J" com.discord.stores.StoreStream | grep -iE "Collapsed|Categor" | cut -c1-200
-          echo "### CATROW"; javap -p -cp "$J" 'com.discord.widgets.channels.list.WidgetChannelsListAdapter$ItemChannelCategory' | cut -c1-200
-          echo "### CATBIND"; javap -p -cp "$J" com.discord.databinding.WidgetChannelsListItemCategoryBinding | grep -E "public|private" | cut -c1-200
-          echo "### ADAPTERCB"; javap -p -cp "$J" com.discord.widgets.channels.list.WidgetChannelsListAdapter | grep -E "Function|onCollapse|setOn|Listener|Collapse" | cut -c1-220
+          echo "### STORE"; javap -p -cp "$J" com.discord.stores.StoreCollapsedChannelCategories | cut -c1-210
+          echo "### CATCLASS"; javap -p -cp "$J" com.discord.widgets.channels.list.items.ChannelListItemCategory | cut -c1-200 | head -5
